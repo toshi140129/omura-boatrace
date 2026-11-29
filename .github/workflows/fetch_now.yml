@@ -1,0 +1,69 @@
+name: データを今すぐ取得（PCの毎朝タスクの代わり）
+
+# PCの毎朝 08:05 タスク（omura_daily.py）が動かなかった日に、GitHub のサーバーから同じ取得をして master に入れる。
+# omura_daily.py は「昨日まで」だが、ここでは12Rが終わった当日分まで（日本時間）入れる。
+on:
+  push:
+    branches: [claude/project-thread-l9lgks]
+    paths: [.github/workflows/fetch_now.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-now
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install --quiet beautifulsoup4
+
+      - name: 取得（CSV最終日の翌日〜今日）
+        env:
+          TZ: Asia/Tokyo
+        run: |
+          python - <<'PY'
+          from datetime import date, datetime, timedelta
+          import omura_daily as od
+          import omura_history_fetch as hf
+          last = od.last_date()
+          hf.START = last + timedelta(days=1)
+          hf.END = date.today()
+          print(f"取得範囲: {hf.START} 〜 {hf.END}")
+          hf.main()
+          od.extra.fetch_dates(od.extra.results_dates(), label="追加データ取得")
+          od.extra.build_daily_extra()
+          try:
+              od.tide.build()
+          except Exception as e:
+              print(f"潮位の更新で失敗: {e}")
+          PY
+          tail -4 omura_results.csv | cut -d, -f1-13
+
+      - name: master に push
+        env:
+          TZ: Asia/Tokyo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add omura_results.csv omura_racers.csv omura_races.csv omura_meta.csv omura_11r_odds.csv \
+            omura_12r_odds.csv omura_daily_extra.csv omura_racers_extra.csv omura_race_extra.csv omura_tide.csv
+          if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
+          git commit -m "auto update $(date +%Y-%m-%d)（GitHubで取得）"
+          for i in 1 2 3; do
+            git pull --rebase origin master && git push origin HEAD:master && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
