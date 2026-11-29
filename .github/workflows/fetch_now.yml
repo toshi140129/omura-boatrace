@@ -58,7 +58,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add omura_results.csv omura_racers.csv omura_races.csv omura_meta.csv omura_11r_odds.csv \
+          # PC（Windows）は改行を LF にして入れているので、ここでも LF にそろえる（CRLF のままだとPCの次回 push が衝突する）
+          git config core.autocrlf input
+          git add --renormalize omura_results.csv omura_racers.csv omura_races.csv omura_meta.csv omura_11r_odds.csv \
             omura_12r_odds.csv omura_daily_extra.csv omura_racers_extra.csv omura_race_extra.csv omura_tide.csv
           if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
           git commit -m "auto update $(date +%Y-%m-%d)（GitHubで取得）"
