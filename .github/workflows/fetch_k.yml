@@ -1,0 +1,47 @@
+name: 全国成績とファン手帳の取得（分析用）
+
+# 「1番人気が来ない条件」500通り検証のため、全国の競走成績（K ファイル）とファン手帳を取り、
+# data_k/ に小さい CSV で保存する（本番CSV・アプリ・LINE には触れない）。
+on:
+  push:
+    branches: [claude/project-thread-ow55vo]
+    paths: [".github/workflows/fetch_k.yml", "tools_k/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lhasa
+      - uses: actions/cache/restore@v4
+        with:
+          path: kcache
+          key: kcache-v1-${{ github.run_id }}
+          restore-keys: kcache-v1-
+      - name: 取得
+        run: python tools_k/fetch_k.py 2016-04-01 2026-11-29 kcache
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: kcache
+          key: kcache-v1-${{ github.run_id }}
+      - name: CSVにする
+        if: always()
+        run: python tools_k/parse_k.py kcache data_k && cp kcache/fail.txt data_k/fetch_failures.txt || true
+      - name: ブランチに保存
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data_k
+          git commit -m "全国成績・ファン手帳（分析用）を更新" || exit 0
+          git pull --rebase origin ${{ github.ref_name }}
+          git push origin HEAD:${{ github.ref_name }}
