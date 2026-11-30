@@ -4,9 +4,7 @@ name: 全国成績とファン手帳の取得（分析用）
 # data_k/ に小さい CSV で保存する（本番CSV・アプリ・LINE には触れない）。
 # mbrace.or.jp は1件約9秒かかるので6ジョブ×4接続で分けて取る。
 on:
-  push:
-    branches: [claude/project-thread-ow55vo]
-    paths: [".github/workflows/fetch_k.yml", "tools_k/**"]
+  # 取得は 2026-11-30 に済んだので、手動実行だけにしてある
   workflow_dispatch:
 
 permissions:
