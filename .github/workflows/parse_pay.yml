@@ -1,0 +1,49 @@
+name: 払戻金データの作成（分析用・1R〜12R）
+
+# 2026-11-30 に取得済みの K ファイル（全国競走成績、run 46367819475 の raw-* アーティファクト）から
+# 全場・全レースの払戻金と人気を抜き出し、data_pay/ に保存する。boatrace.jp・mbrace.or.jp には接続しない。
+on:
+  push:
+    branches: [claude/project-thread-5xcox1]
+    paths: [tools_pay/**, .github/workflows/parse_pay.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lhasa
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: raw-20*
+          path: raw
+          run-id: 46367819475
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: CSVにする
+        run: |
+          mkdir -p data_pay
+          ls raw; find raw -name 'k*.lzh' | wc -l
+          python tools_pay/parse_pay.py raw data_pay/pay_all.csv.gz
+          python - <<'PY'
+          import gzip, csv
+          rows = list(csv.DictReader(gzip.open("data_pay/pay_all.csv.gz", "rt", encoding="utf-8")))
+          om = [r for r in rows if r["場"] == "24"]
+          print("全場", len(rows), "大村", len(om), "大村日数", len({r["日付"] for r in om}))
+          print("3連単なし(大村)", sum(1 for r in om if not r["3連単"]))
+          PY
+      - name: ブランチに保存
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data_pay
+          git commit -m "払戻金データ（分析用・全場1R〜12R）を追加" || exit 0
+          git pull --rebase origin ${{ github.ref_name }}
+          git push origin HEAD:${{ github.ref_name }}
