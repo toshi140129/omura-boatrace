@@ -43,10 +43,10 @@ d = start
 while d <= end:
     jobs.append((f"https://www1.mbrace.or.jp/od2/K/{d:%Y%m}/k{d:%y%m%d}.lzh", f"{out}/k/k{d:%y%m%d}.lzh"))
     d += timedelta(days=1)
-for y in range(start.year - 1, end.year + 1):
+for y in (range(start.year - 1, end.year + 1) if os.environ.get('FAN', '1') == '1' else []):
     for m in ("04", "10"):
         jobs.append((f"https://www.boatrace.jp/static_extra/pc_static/download/data/kibetsu/fan{y % 100:02d}{m}.lzh", f"{out}/fan/fan{y % 100:02d}{m}.lzh"))
-with ThreadPoolExecutor(3) as ex:
+with ThreadPoolExecutor(int(os.environ.get('CONN', '3'))) as ex:
     for i, _ in enumerate(ex.map(lambda j: get(*j), jobs)):
         if i % 200 == 0:
             print(f"{i}/{len(jobs)} {st['ok']} 取得 {st['skip']} 既存 {st['miss']} なし {len(st['fail'])} 失敗", flush=True)

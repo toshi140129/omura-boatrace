@@ -2,6 +2,7 @@ name: 全国成績とファン手帳の取得（分析用）
 
 # 「1番人気が来ない条件」500通り検証のため、全国の競走成績（K ファイル）とファン手帳を取り、
 # data_k/ に小さい CSV で保存する（本番CSV・アプリ・LINE には触れない）。
+# mbrace.or.jp は1件約9秒かかるので6ジョブ×4接続で分けて取る。
 on:
   push:
     branches: [claude/project-thread-ow55vo]
@@ -14,7 +15,17 @@ permissions:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {span: "2016-04-01 2018-01-31", fan: "1"}
+          - {span: "2018-02-01 2019-11-30", fan: "0"}
+          - {span: "2019-12-01 2021-09-30", fan: "0"}
+          - {span: "2021-10-01 2023-07-31", fan: "0"}
+          - {span: "2023-08-01 2025-05-31", fan: "0"}
+          - {span: "2025-06-01 2026-11-29", fan: "0"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,24 +35,78 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: kcache
-          key: kcache-v1-${{ github.run_id }}
+          key: kcache-v1-none
           restore-keys: kcache-v1-
       - name: 取得
-        run: python tools_k/fetch_k.py 2016-04-01 2026-11-29 kcache
-      - uses: actions/cache/save@v4
+        env:
+          CONN: "4"
+          FAN: ${{ matrix.fan }}
+        run: |
+          # ファン手帳の年は全期間分（2015〜2026）
+          if [ "$FAN" = "1" ]; then python tools_k/fetch_k.py 2016-01-01 2016-01-01 kcache; fi
+          FAN=0 python tools_k/fetch_k.py ${{ matrix.span }} kcache
+          python - <<'PY'
+          import os, glob, sys
+          s, e = "${{ matrix.span }}".split()
+          keep = lambda f: s.replace("-", "")[2:] <= os.path.basename(f)[1:7] <= e.replace("-", "")[2:]
+          for f in glob.glob("kcache/k/*.lzh"):
+              if not keep(f): os.remove(f)
+          if "${{ matrix.fan }}" != "1":
+              for f in glob.glob("kcache/fan/*"): os.remove(f)
+          PY
+      - name: CSVにする
+        run: python tools_k/parse_k.py kcache part && cp kcache/fail.txt part/fetch_failures.txt || true
+      - name: 名前
+        id: n
+        run: echo "name=$(echo '${{ matrix.span }}' | tr ' ' '_')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: part-${{ steps.n.outputs.name }}
+          path: part
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raw-${{ steps.n.outputs.name }}
           path: kcache
-          key: kcache-v1-${{ github.run_id }}
-      - name: CSVにする
-        if: always()
-        run: python tools_k/parse_k.py kcache data_k && cp kcache/fail.txt data_k/fetch_failures.txt || true
+          retention-days: 7
+
+  merge:
+    needs: fetch
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          pattern: part-*
+      - name: まとめる
+        run: |
+          mkdir -p data_k/fan
+          python - <<'PY'
+          import glob, gzip, os, shutil
+          years = {}
+          for f in sorted(glob.glob("parts/*/k_*.csv.gz")):
+              years.setdefault(os.path.basename(f), []).append(f)
+          for name, fs in years.items():
+              with gzip.open("data_k/" + name, "wt", encoding="utf-8") as out:
+                  for i, f in enumerate(sorted(fs)):
+                      with gzip.open(f, "rt", encoding="utf-8") as g:
+                          lines = g.read().splitlines(True)
+                          out.writelines(lines if i == 0 else lines[1:])
+          for f in glob.glob("parts/*/fan/*"): shutil.copy(f, "data_k/fan/")
+          with open("data_k/fetch_failures.txt", "w") as o:
+              for f in glob.glob("parts/*/fetch_failures.txt"): o.write(open(f).read() + "\n")
+          with open("data_k/bad_lines.txt", "w") as o:
+              for f in glob.glob("parts/*/bad_lines.txt"): o.write(open(f).read() + "\n")
+          PY
+          ls -la data_k data_k/fan
       - name: ブランチに保存
-        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add data_k
-          git commit -m "全国成績・ファン手帳（分析用）を更新" || exit 0
+          git commit -m "全国成績・ファン手帳（分析用）を追加" || exit 0
           git pull --rebase origin ${{ github.ref_name }}
           git push origin HEAD:${{ github.ref_name }}
