@@ -1,0 +1,28 @@
+name: 全国成績の見本取得（分析用・1回だけ）
+on:
+  push:
+    branches: [claude/project-thread-ow55vo]
+    paths: [".github/workflows/probe_k.yml"]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lhasa
+      - name: 見本
+        run: |
+          mkdir -p probe && cd probe
+          for u in https://www1.mbrace.or.jp/od2/K/202311/k231130.lzh https://www1.mbrace.or.jp/od2/K/201906/k190615.lzh https://www.boatrace.jp/static_extra/pc_static/download/data/kibetsu/fan2304.lzh https://www.boatrace.jp/static_extra/pc_static/download/data/kibetsu/fan1610.lzh; do
+            f=$(basename $u); /usr/bin/time -f "$f %e s" curl -s -A "Mozilla/5.0 (compatible; data-research)" -o $f -w "$f %{http_code} %{size_download}\n" $u >> log.txt 2>&1 || true
+            mkdir -p x_$f && (cd x_$f && lha -xq ../$f || true)
+          done
+          for d in x_*; do for t in $d/*; do [ -f "$t" ] && iconv -f CP932 -t UTF-8 -c "$t" | head -c 400000 > "${d}_$(basename $t).utf8.txt"; done; done
+          rm -rf x_* *.lzh; ls -la; cat log.txt
+          curl -s -A "Mozilla/5.0" https://www.boatrace.jp/owpc/pc/extra/data/layout.html -o layout.html || true
+          curl -s -A "Mozilla/5.0" https://www.boatrace.jp/owpc/pc/extra/data/download.html -o download.html || true
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add probe && git commit -m "全国成績の見本（分析用）" && git pull --rebase origin ${{ github.ref_name }} && git push origin HEAD:${{ github.ref_name }}
