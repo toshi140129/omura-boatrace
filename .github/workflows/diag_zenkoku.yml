@@ -1,0 +1,43 @@
+name: 番組表の取得確認と潮位の保存（分析用）
+
+# 番組表（B ファイル）が取れるかを1日分だけ確かめ、潮位表をこのブランチに保存する。
+on:
+  # 確認は済んだので、手動実行だけにしてある
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lhasa
+      - name: 番組表を1日分だけ
+        run: |
+          for u in https://www1.mbrace.or.jp/od2/B/202411/b241129.lzh https://www1.mbrace.or.jp/od2/B/201704/b170401.lzh https://www1.mbrace.or.jp/od2/K/202411/k241129.lzh; do
+            curl -sS -m 120 -A "Mozilla/5.0 (compatible; data-research)" -o $(basename $u) -w "$u %{http_code} %{size_download}B %{time_total}s\n" $u || true
+          done
+          ls -la *.lzh || true
+          mkdir -p x && lha -xqw=x b241129.lzh || true
+          ls -la x || true
+          mkdir -p data_b/samples
+          for f in x/*; do iconv -f cp932 -t utf-8 -c "$f" | tr -d '\r' > data_b/samples/b241129.txt; done || true
+          mkdir -p y && lha -xqw=y b170401.lzh || true
+          for f in y/*; do iconv -f cp932 -t utf-8 -c "$f" | tr -d '\r' > data_b/samples/b170401.txt; done || true
+          head -60 data_b/samples/b241129.txt || true
+      - name: 潮位
+        run: python tools_zenkoku/fetch_tide.py data_tide
+      - name: ブランチに保存
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data_b/samples data_tide
+          git commit -m "潮位表と番組表の見本（分析用）を追加" || exit 0
+          git pull --rebase origin ${{ github.ref_name }}
+          git push origin HEAD:${{ github.ref_name }}

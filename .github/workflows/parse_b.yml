@@ -1,0 +1,42 @@
+name: 番組表データの作成（分析用）
+
+# 取得済みの番組表（run 47534102736 の part-* アーティファクト）を CSV にして data_b/ に保存する。
+# mbrace.or.jp には接続しない。
+on:
+  push:
+    branches: [claude/project-thread-f89c5e]
+    paths: [tools_zenkoku/parse_b.py, .github/workflows/parse_b.yml]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+          run-id: 47534102736
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: CSVにする
+        run: |
+          ls -la parts/*
+          cat parts/*/fail_*.txt || true
+          python tools_zenkoku/parse_b.py parts data_b
+          ls -la data_b
+      - name: ブランチに保存
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data_b
+          git commit -m "全国の番組表（分析用CSV）を追加" || exit 0
+          git pull --rebase origin ${{ github.ref_name }}
+          git push origin HEAD:${{ github.ref_name }}
