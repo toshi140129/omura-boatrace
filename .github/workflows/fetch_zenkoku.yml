@@ -1,0 +1,95 @@
+name: 全国の番組表と潮位の取得（分析用）
+
+# 「大村以外の場でも法則がないか」の調査用。全国の番組表（B ファイル）と気象庁の潮位表を取り、
+# このブランチに分析用として保存する（本番CSV・アプリ・LINE には触れない）。
+# mbrace.or.jp は1件約9秒かかるので6ジョブ×4接続で分けて取る。
+on:
+  push:
+    branches: [claude/project-thread-f89c5e]
+    paths: [tools_zenkoku/fetch_b.py, tools_zenkoku/fetch_tide.py, .github/workflows/fetch_zenkoku.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools_zenkoku/fetch_tide.py data_tide
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tide
+          path: data_tide
+
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        span: ["2016-04-01 2018-01-31", "2018-02-01 2019-11-30", "2019-12-01 2021-09-30", "2021-10-01 2023-07-31", "2023-08-01 2025-05-31", "2025-06-01 2026-11-29"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lhasa
+      - name: 取得
+        env:
+          CONN: "4"
+        run: python tools_zenkoku/fetch_b.py ${{ matrix.span }} bcache
+      - name: テキストにまとめる
+        run: |
+          python - <<'PY'
+          import glob, os, subprocess, tempfile, gzip
+          s = "${{ matrix.span }}".split()[0]
+          fs = sorted(glob.glob("bcache/b/*.lzh"))
+          os.makedirs("part", exist_ok=True)
+          with gzip.open(f"part/b_{s}.txt.gz", "wt", encoding="utf-8") as out:
+              for p in fs:
+                  with tempfile.TemporaryDirectory() as t:
+                      subprocess.run(["lha", "-xqw=" + t, p], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      for q in sorted(glob.glob(t + "/**/*", recursive=True)):
+                          if os.path.isfile(q):
+                              out.write(f"#FILE {os.path.basename(p)}\n")
+                              out.write(open(q, "rb").read().decode("cp932", errors="replace").replace("\r", ""))
+          print(len(fs), "files")
+          PY
+          cp bcache/fail.txt part/fail_$(echo '${{ matrix.span }}' | cut -d' ' -f1).txt || true
+          ls -la part
+      - name: 名前
+        id: n
+        run: echo "name=$(echo '${{ matrix.span }}' | tr ' ' '_')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ steps.n.outputs.name }}
+          path: part
+
+  save:
+    needs: [tide, fetch]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: ブランチに保存
+        run: |
+          mkdir -p data_b data_tide
+          cp parts/part-*/* data_b/ || true
+          cp parts/tide/* data_tide/ || true
+          ls -la data_b data_tide | head -80
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data_b data_tide
+          git commit -m "全国の番組表・潮位（分析用）を追加" || exit 0
+          git pull --rebase origin ${{ github.ref_name }}
+          git push origin HEAD:${{ github.ref_name }}
