@@ -2,9 +2,8 @@ name: 番組表の取得確認と潮位の保存（分析用）
 
 # 番組表（B ファイル）が取れるかを1日分だけ確かめ、潮位表をこのブランチに保存する。
 on:
-  push:
-    branches: [claude/project-thread-f89c5e]
-    paths: [.github/workflows/diag_zenkoku.yml]
+  # 確認は済んだので、手動実行だけにしてある
+  workflow_dispatch:
 
 permissions:
   contents: write
